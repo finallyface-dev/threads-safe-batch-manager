@@ -4,6 +4,10 @@ Useful tools for Threads: preview and select accounts to remove followers or unf
 
 If you find this script useful, please give it a star on [GitHub](https://github.com/finallyface-dev/threads-safe-batch-manager).
 
+## 1.3.9 changes
+
+When a post preserves spacing in a list, code sample, or poem, **Copy post text** now keeps its indentation, tabs, repeated spaces, and blank lines. Ordinary paragraphs in the same post still collapse spaces as they do on screen.
+
 ## 1.3.8 changes
 
 After an account is processed, the batch pauses if you switch accounts, the toolkit can no longer identify the signed-in account, or you leave the profile during the countdown. You stay on the page you chose, even if the change happens just as the countdown ends.

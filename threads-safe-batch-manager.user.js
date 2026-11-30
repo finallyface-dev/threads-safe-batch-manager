@@ -3,7 +3,7 @@
 // @name:zh-TW   Threads 工具箱｜粉絲管理・文字複製・乾淨連結
 // @name:en      Threads Toolkit — Follower Manager, Copy Text & Clean Links
 // @namespace    urn:userscript:threads-safe-batch-manager
-// @version      1.3.8
+// @version      1.3.9
 // @description  在 Threads 加入實用工具：預覽並勾選帳號後批次移除粉絲或取消追蹤，也能複製貼文文字與乾淨連結。提供操作確認、暫停、停止及等待時間估算。
 // @description:zh-TW 在 Threads 加入實用工具：預覽並勾選帳號後批次移除粉絲或取消追蹤，也能複製貼文文字與乾淨連結。提供操作確認、暫停、停止及等待時間估算。
 // @description:en Useful tools for Threads: preview and select accounts to remove followers or unfollow in batches, copy post text, and copy clean links. Includes confirmation, pause, stop, and waiting-time estimates.
@@ -2445,32 +2445,57 @@
       return true;
     });
 
-    const readText = (node, whiteSpace = 'normal') => {
+    // Keep literal text separate so ordinary layout cleanup cannot change it.
+    const appendPart = (parts, text, literal = false) => {
+      if (!text) return;
+      const previous = parts[parts.length - 1];
+      if (previous && previous.literal === literal) {
+        previous.text += text;
+      } else {
+        parts.push({ text, literal });
+      }
+    };
+
+    const readText = (node, parts, whiteSpace = 'normal') => {
+      const literal = ['pre', 'pre-wrap', 'break-spaces'].includes(whiteSpace);
       if (node.nodeType === 3) {
-        const value = node.nodeValue || '';
-        if (['pre', 'pre-wrap', 'break-spaces'].includes(whiteSpace)) {
-          return value;
-        }
-        return whiteSpace === 'pre-line' ? value.replace(/[^\S\n]+/g, ' ') : value.replace(/\s+/g, ' ');
+        const value = node.nodeValue.replace(/\r\n?/g, '\n');
+        if (literal) appendPart(parts, value, true);
+        else if (whiteSpace === 'pre-line') appendPart(parts, value.replace(/[^\S\n]+/g, ' '));
+        else appendPart(parts, value.replace(/\s+/g, ' '));
+        return;
       }
       if (!(node instanceof Element) || node.matches(excludedSelector) ||
         node.matches(articleSelector) || node.hidden || node.getAttribute('aria-hidden') === 'true') {
-        return '';
+        return;
       }
       const style = window.getComputedStyle(node);
       if (style.display === 'none' || ['hidden', 'collapse'].includes(style.visibility) || Number(style.opacity) === 0) {
-        return '';
+        return;
       }
       if (node.tagName === 'BR') {
-        return '\n';
+        appendPart(parts, '\n', literal);
+        return;
       }
-      const value = [...node.childNodes].map((child) => readText(child, style.whiteSpace)).join('');
-      return /^(block|flex|grid|flow-root|list-item|table)/.test(style.display) ? `\n${value}\n` : value;
+      const block = /^(block|flex|grid|flow-root|list-item|table)/.test(style.display);
+      if (block) appendPart(parts, '\n');
+      for (const child of node.childNodes) readText(child, parts, style.whiteSpace);
+      if (block) appendPart(parts, '\n');
     };
 
-    return roots.map((node) => readText(node).replace(/\r\n?/g, '\n')
-      .replace(/[\t\f\v ]+/g, ' ').replace(/ *\n */g, '\n').replace(/\n{3,}/g, '\n\n').trim())
-      .filter(Boolean).join('\n\n');
+    return roots.map((root) => {
+      const parts = [];
+      readText(root, parts);
+      return parts.map(({ text, literal }, index) => {
+        if (literal) return text;
+        let value = text.replace(/ +/g, ' ').replace(/ *\n */g, '\n').replace(/\n{3,}/g, '\n\n');
+        if (index === 0) value = value.trimStart();
+        else if (parts[index - 1].text.endsWith('\n')) value = value.replace(/^ +/, '');
+        if (index === parts.length - 1) value = value.trimEnd();
+        else if (parts[index + 1].text.startsWith('\n')) value = value.replace(/ +$/, '');
+        return value;
+      }).join('');
+    }).filter((text) => text.trim()).join('\n\n');
   }
 
   function setupPostTools(toggle) {

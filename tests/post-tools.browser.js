@@ -278,6 +278,43 @@ const fixtureSource = source.slice(0, initOffset) +
     assert.equal(await page.locator('#misleading > [data-tsbm-post-tools]').count(), 0);
     await page.uncheck('#toggle');
 
+    const copyCases = [
+      {
+        id: 'indent',
+        body: '<div dir="auto" style="white-space:pre-wrap">  List\n    item  <span>one</span>\n\n\n\tend  </div>',
+        expected: '  List\n    item  one\n\n\n\tend  '
+      },
+      {
+        id: 'mixed',
+        body: '<div dir="auto">  Intro   text<br><span style="white-space:pre">    x  =  1\n\treturn x</span>' +
+          '<span hidden>Hidden</span><span role="article">Quoted text</span><br>' +
+          '<span>  More   text  </span><span style="white-space:pre">x  y</span>  ends' +
+          '<span style="white-space:pre">   </span>here  </div>',
+        expected: 'Intro text\n    x  =  1\n\treturn x\nMore text x  y ends   here'
+      },
+      {
+        id: 'breakspaces',
+        body: '<div dir="auto" style="white-space:break-spaces">A   B  \n\n  C<br><br><br>  D</div>',
+        expected: 'A   B  \n\n  C\n\n\n  D'
+      },
+      {
+        id: 'normal',
+        body: '<div dir="auto">  One   <span> two</span>   words\n fold. <br> Next   line.  </div>',
+        expected: 'One two words fold.\nNext line.'
+      }
+    ];
+    await page.setContent('<input id="toggle" type="checkbox">' + copyCases.map(({ id, body }) =>
+      `<article id="${id}"><a href="/@alice/post/${id}">Time</a>${body}</article>`).join(''));
+    await page.evaluate(() => __postToolsTest.setupPostTools(document.querySelector('#toggle')));
+    await page.check('#toggle');
+    const copyStart = await page.evaluate(() => window.copiedPostValues.length);
+    for (const { id } of copyCases) {
+      await page.locator('#' + id).getByRole('button', { name: '複製貼文文字', exact: true }).click();
+    }
+    assert.deepEqual(await page.evaluate(start => window.copiedPostValues.slice(start), copyStart),
+      copyCases.map(({ expected }) => expected), 'copy buttons preserve displayed formatting in each post');
+    await page.uncheck('#toggle');
+
     await page.setContent('<main></main>');
     await page.setViewportSize({ width: 390, height: 480 });
     const panelLayout = await page.evaluate(() => {
@@ -295,7 +332,7 @@ const fixtureSource = source.slice(0, initOffset) +
       'the full 50-account panel stays within a short mobile viewport');
     assert.equal(panelLayout.scrollable, true);
     assert.equal(panelLayout.overflowY, 'auto');
-    console.log('browser tests passed (nested text, clean links, permalink and route revalidation, nested/card ownership, text/icon/attribute hydration, hidden ancestors, filtered refreshes, toggle cleanup, mobile panel)');
+    console.log('browser tests passed (nested text, formatted text, clean links, permalink and route revalidation, nested/card ownership, text/icon/attribute hydration, hidden ancestors, filtered refreshes, toggle cleanup, mobile panel)');
   } finally {
     await browser.close();
   }
