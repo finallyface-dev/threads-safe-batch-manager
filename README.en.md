@@ -8,6 +8,12 @@ If you find this script useful, please give it a star on [GitHub](https://github
 
 [繁體中文](README.md)
 
+## 1.3.10 changes
+
+When the page folds a paragraph using `content-visibility: hidden`, **Copy post text** skips the folded text. Expand the paragraph and copy again to include it.
+
+Both copy buttons appear when the post is visible and its visible links identify a single post. If the post or its link was hidden, the buttons return when that condition is met again.
+
 ## 1.3.9 changes
 
 When a post preserves spacing in a list, code sample, or poem, **Copy post text** now keeps its indentation, tabs, repeated spaces, and blank lines. Ordinary paragraphs in the same post still collapse spaces as they do on screen.

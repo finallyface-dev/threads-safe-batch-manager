@@ -215,17 +215,35 @@ const fixtureSource = source.slice(0, initOffset) +
     await page.uncheck('#toggle');
 
     await page.setContent(`
-      <style>[hidden] { display: block !important; }</style>
+      <style>
+        [hidden] { display: block !important; }
+        #boxed-link, [data-fold] { display: inline-block; width: 180px; height: 24px; }
+        #visibility-card { min-height: 100px; }
+        .folded { content-visibility: hidden; }
+      </style>
       <input id="toggle" type="checkbox">
       <section id="post-visibility"><article id="visibility-card">
-        <div id="link-visibility"><a href="/@alice/post/VISIBILITY">Time</a></div>
-        <div dir="auto">Visible post text</div>
+        <div id="link-visibility"><a id="boxed-link" href="/@alice/post/VISIBILITY">Time</a></div>
+        <div dir="auto">Visible<span class="folded"> inline</span><span class="folded" style="display:contents"> wrapper</span><span data-fold class="folded"> + nested text</span></div>
+        <div data-fold class="folded"><div dir="auto">Separate paragraph</div></div>
       </article></section>`);
     await page.evaluate(() => __postToolsTest.setupPostTools(document.querySelector('#toggle')));
     await page.check('#toggle');
     assert.equal(await page.locator('[data-tsbm-post-tools]').count(), 1);
-    for (const id of ['link-visibility', 'post-visibility']) {
-      for (const [attribute, value] of [['style', 'opacity:0'], ['hidden', ''], ['style', 'visibility:collapse']]) {
+    const copyVisibleText = page.getByRole('button', { name: '複製貼文文字', exact: true });
+    await copyVisibleText.click();
+    assert.equal(await page.evaluate(() => window.copiedPostValues.at(-1)), 'Visible inline wrapper',
+      'copy skips folded boxes but keeps text in inline and display:contents wrappers');
+    await page.evaluate(() => document.querySelectorAll('[data-fold]').forEach(node => node.classList.remove('folded')));
+    await copyVisibleText.click();
+    assert.equal(await page.evaluate(() => window.copiedPostValues.at(-1)), 'Visible inline wrapper + nested text\n\nSeparate paragraph',
+      'copy includes the same text once the page shows it');
+    const writesBeforeHiding = await page.evaluate(() => window.copiedPostValues.length);
+    for (const [ancestor, element] of [['link-visibility', 'boxed-link'], ['post-visibility', 'visibility-card']]) {
+      for (const [id, attribute, value] of [
+        [ancestor, 'style', 'opacity:0'], [ancestor, 'hidden', ''], [ancestor, 'style', 'visibility:collapse'],
+        [ancestor, 'class', 'folded'], [element, 'class', 'folded']
+      ]) {
         const statuses = await page.evaluate(({ id, attribute, value }) => {
           document.getElementById(id).setAttribute(attribute, value);
           return [...document.querySelectorAll('[data-tsbm-post-tools] button')].map((button) => {
@@ -233,16 +251,30 @@ const fixtureSource = source.slice(0, initOffset) +
             return document.querySelector('[data-tsbm-post-tools] [role="status"]').textContent;
           });
         }, { id, attribute, value });
-        assert.deepEqual(statuses, Array(2).fill(id === 'link-visibility' ? '無法唯一確認貼文連結。' : '目前頁面無法使用貼文工具。'),
+        if (id === element) {
+          const box = await page.locator('#' + id).boundingBox();
+          assert.ok(box?.width > 0 && box.height > 0, 'the folded element keeps a layout box');
+        }
+        assert.deepEqual(statuses, Array(2).fill(ancestor === 'link-visibility' ? '無法唯一確認貼文連結。' : '目前頁面無法使用貼文工具。'),
           'both copy actions recheck hidden ancestors before the observer refreshes');
-        assert.equal(await page.evaluate(() => window.copiedPostValues.length), 2, 'hidden permalinks and posts never reach the clipboard');
+        assert.equal(await page.evaluate(() => window.copiedPostValues.length), writesBeforeHiding, 'hidden permalinks and posts never reach the clipboard');
         assert.equal(await page.evaluate(() => __postToolsTest.currentPostUrl(document.querySelector('#visibility-card'))), null);
         await page.waitForFunction(() => !document.querySelector('[data-tsbm-post-tools]'));
         await page.evaluate(({ id, attribute }) => document.getElementById(id).removeAttribute(attribute), { id, attribute });
         await page.waitForFunction(() => document.querySelector('[data-tsbm-post-tools]'));
       }
     }
+    await page.getByRole('button', { name: '複製乾淨連結', exact: true }).click();
+    assert.equal(await page.evaluate(() => window.copiedPostValues.at(-1)), 'https://www.threads.com/@alice/post/VISIBILITY');
     await page.uncheck('#toggle');
+
+    await page.setContent(`<style>.folded { content-visibility: hidden; }</style>
+      <article><div dir="auto"><table><caption class="folded">Caption</caption>
+        <tr class="folded"><td>Row</td><td class="folded">Concealed</td></tr></table>
+        <span class="folded" style="display:inline list-item">Item</span></div></article>`);
+    const tableText = await page.evaluate(() => __postToolsTest.postTextFromArticle(document.querySelector('article')));
+    assert.deepEqual(tableText.split(/\s+/), ['Caption', 'Row', 'Item'],
+      'table captions, rows and inline list items stay visible, while folded cells hide their text');
 
     await page.setContent(`
       <input id="toggle" type="checkbox">

@@ -3,7 +3,7 @@
 // @name:zh-TW   Threads 工具箱｜粉絲管理・文字複製・乾淨連結
 // @name:en      Threads Toolkit — Follower Manager, Copy Text & Clean Links
 // @namespace    urn:userscript:threads-safe-batch-manager
-// @version      1.3.9
+// @version      1.3.10
 // @description  在 Threads 加入實用工具：預覽並勾選帳號後批次移除粉絲或取消追蹤，也能複製貼文文字與乾淨連結。提供操作確認、暫停、停止及等待時間估算。
 // @description:zh-TW 在 Threads 加入實用工具：預覽並勾選帳號後批次移除粉絲或取消追蹤，也能複製貼文文字與乾淨連結。提供操作確認、暫停、停止及等待時間估算。
 // @description:en Useful tools for Threads: preview and select accounts to remove followers or unfollow in batches, copy post text, and copy clean links. Includes confirmation, pause, stop, and waiting-time estimates.
@@ -2402,6 +2402,18 @@
 
   const POST_CONTAINER_SELECTOR = 'article, [role="article"], [data-pressable-container="true"]';
 
+  function postStyleHidesContent(style) {
+    if (style.display === 'none' || ['hidden', 'collapse'].includes(style.visibility) || Number(style.opacity) === 0) {
+      return true;
+    }
+    if (style.contentVisibility !== 'hidden') return false;
+    // These layouts can still paint their children when content-visibility is hidden.
+    const display = style.display;
+    if (display === 'contents' || display === 'inline' || display === 'inline list-item' || display.includes('ruby')) return false;
+    if (display.includes('table')) return display === 'table-cell';
+    return true;
+  }
+
   function isPostElementVisible(element) {
     if (!isVisible(element)) {
       return false;
@@ -2410,8 +2422,7 @@
     // Keep this stricter check local to the optional post tools.
     for (let parent = element; parent; parent = parent.parentElement) {
       const style = window.getComputedStyle(parent);
-      if (parent.hidden || parent.getAttribute('aria-hidden') === 'true' || style.display === 'none' ||
-        ['hidden', 'collapse'].includes(style.visibility) || Number(style.opacity) === 0) {
+      if (parent.hidden || parent.getAttribute('aria-hidden') === 'true' || postStyleHidesContent(style)) {
         return false;
       }
     }
@@ -2470,7 +2481,7 @@
         return;
       }
       const style = window.getComputedStyle(node);
-      if (style.display === 'none' || ['hidden', 'collapse'].includes(style.visibility) || Number(style.opacity) === 0) {
+      if (postStyleHidesContent(style)) {
         return;
       }
       if (node.tagName === 'BR') {
