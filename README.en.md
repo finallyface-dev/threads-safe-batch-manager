@@ -8,6 +8,10 @@ If you find this script useful, please give it a star on [GitHub](https://github
 
 [繁體中文](README.md)
 
+## 1.3.11 changes
+
+When a post contains a collapsible details section, **Copy post text** copies only its visible summary while the section is closed. Expand it and copy again to include the body. If the link that identifies the post is inside the section, both copy buttons update as you open or close it.
+
 ## 1.3.10 changes
 
 When the page folds a paragraph using `content-visibility: hidden`, **Copy post text** skips the folded text. Expand the paragraph and copy again to include it.

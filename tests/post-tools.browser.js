@@ -278,6 +278,56 @@ const fixtureSource = source.slice(0, initOffset) +
 
     await page.setContent(`
       <input id="toggle" type="checkbox">
+      <article id="disclosure-post"><a href="/@alice/post/TEXT">Time</a>
+        <div dir="auto">Intro
+          <details id="outer">Before <div><summary>Indirect</summary></div>
+            <summary id="outer-summary">Short <b>title</b></summary>
+            Body <summary>Later</summary>
+            <details><summary id="inner-summary">More</summary> Secret</details>
+          </details>
+        </div>
+      </article>
+      <article id="disclosure-link"><div dir="auto">Post text</div>
+        <details id="link-details"><summary>Permalink</summary><a href="/@alice/post/LINK">Time</a></details>
+      </article>`);
+    await page.evaluate(() => __postToolsTest.setupPostTools(document.querySelector('#toggle')));
+    await page.check('#toggle');
+    const copyDisclosureText = async () => {
+      await page.locator('#disclosure-post').getByRole('button', { name: '複製貼文文字' }).click();
+      return page.evaluate(() => window.copiedPostValues.at(-1).replace(/\s+/g, ' '));
+    };
+    assert.equal(await copyDisclosureText(), 'Intro Short title', 'closed details expose only the first direct summary');
+    await page.locator('#outer-summary').click();
+    assert.equal(await copyDisclosureText(), 'Intro Before Indirect Short title Body Later More');
+    await page.locator('#inner-summary').click();
+    assert.equal(await copyDisclosureText(), 'Intro Before Indirect Short title Body Later More Secret');
+    await page.locator('#outer-summary').click();
+    assert.equal(await copyDisclosureText(), 'Intro Short title', 'closing the parent hides even an open disclosure inside it');
+
+    const linkTools = page.locator('#disclosure-link [data-tsbm-post-tools]');
+    assert.equal(await linkTools.count(), 0, 'a closed disclosure hides its only permalink');
+    await page.locator('#link-details summary').click();
+    await linkTools.getByRole('button', { name: '複製乾淨連結' }).click({ timeout: 3000 });
+    assert.equal(await page.evaluate(() => window.copiedPostValues.at(-1)), 'https://www.threads.com/@alice/post/LINK');
+    await page.locator('#link-details summary').click();
+    await linkTools.waitFor({ state: 'detached', timeout: 3000 });
+    await page.evaluate(() => {
+      const details = document.querySelector('#link-details');
+      details.querySelector('summary').append(details.querySelector('a'));
+    });
+    await linkTools.waitFor({ state: 'attached', timeout: 3000 });
+    await page.evaluate(() => {
+      const label = document.createElement('summary');
+      label.textContent = 'New label';
+      document.querySelector('#link-details').prepend(label);
+    });
+    await linkTools.waitFor({ state: 'detached', timeout: 3000 });
+    await page.locator('#link-details > summary').first().evaluate((label) => label.remove());
+    await linkTools.waitFor({ state: 'attached', timeout: 3000 });
+    await page.uncheck('#toggle');
+
+    await page.setContent(`
+      <input id="toggle" type="checkbox">
       <article id="variants"><a href="/@alice/post/AbC_1/?utm_source=feed#reply">Time</a>
         <a href="/@alice/post/AbC_1">Open post</a><div dir="auto">Same post</div></article>
       <article id="relative"><a href="post/Relative-2?from=feed">Time</a><div dir="auto">Relative post</div></article>

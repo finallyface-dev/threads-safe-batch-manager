@@ -3,7 +3,7 @@
 // @name:zh-TW   Threads 工具箱｜粉絲管理・文字複製・乾淨連結
 // @name:en      Threads Toolkit — Follower Manager, Copy Text & Clean Links
 // @namespace    urn:userscript:threads-safe-batch-manager
-// @version      1.3.10
+// @version      1.3.11
 // @description  在 Threads 加入實用工具：預覽並勾選帳號後批次移除粉絲或取消追蹤，也能複製貼文文字與乾淨連結。提供操作確認、暫停、停止及等待時間估算。
 // @description:zh-TW 在 Threads 加入實用工具：預覽並勾選帳號後批次移除粉絲或取消追蹤，也能複製貼文文字與乾淨連結。提供操作確認、暫停、停止及等待時間估算。
 // @description:en Useful tools for Threads: preview and select accounts to remove followers or unfollow in batches, copy post text, and copy clean links. Includes confirmation, pause, stop, and waiting-time estimates.
@@ -2402,6 +2402,13 @@
 
   const POST_CONTAINER_SELECTOR = 'article, [role="article"], [data-pressable-container="true"]';
 
+  function isClosedDetailsBodyChild(node) {
+    const parent = node.parentElement;
+    // Only the first direct summary is shown in a closed disclosure.
+    return parent?.localName === 'details' && parent.open === false &&
+      !(node.localName === 'summary' && node.matches(':first-of-type'));
+  }
+
   function postStyleHidesContent(style) {
     if (style.display === 'none' || ['hidden', 'collapse'].includes(style.visibility) || Number(style.opacity) === 0) {
       return true;
@@ -2421,6 +2428,7 @@
     // A permalink can retain its own box while an ancestor hides the entire post.
     // Keep this stricter check local to the optional post tools.
     for (let parent = element; parent; parent = parent.parentElement) {
+      if (isClosedDetailsBodyChild(parent)) return false;
       const style = window.getComputedStyle(parent);
       if (parent.hidden || parent.getAttribute('aria-hidden') === 'true' || postStyleHidesContent(style)) {
         return false;
@@ -2468,6 +2476,7 @@
     };
 
     const readText = (node, parts, whiteSpace = 'normal') => {
+      if (isClosedDetailsBodyChild(node)) return;
       const literal = ['pre', 'pre-wrap', 'break-spaces'].includes(whiteSpace);
       if (node.nodeType === 3) {
         const value = node.nodeValue.replace(/\r\n?/g, '\n');
@@ -2546,6 +2555,12 @@
       if (insidePost && insideLink) {
         return [...record.addedNodes, ...record.removedNodes].some((node) =>
           node.nodeType === 3 || (node instanceof Element && !node.matches(toolbarSelector)));
+      }
+      // Replacing the first summary can hide or reveal an existing permalink or post.
+      if (target.localName === 'details' && target.open === false &&
+        [...record.addedNodes, ...record.removedNodes].some((node) => node.localName === 'summary') &&
+        (containsPost(target) || (insidePost && containsLink(target)))) {
+        return true;
       }
       return [...record.addedNodes, ...record.removedNodes].some((node) =>
         node instanceof Element && !node.matches(toolbarSelector) &&
@@ -2636,7 +2651,7 @@
           characterData: true,
           attributes: true,
           attributeOldValue: true,
-          attributeFilter: ['href', 'hidden', 'aria-hidden', 'class', 'style', 'role', 'data-pressable-container']
+          attributeFilter: ['href', 'hidden', 'aria-hidden', 'open', 'class', 'style', 'role', 'data-pressable-container']
         });
       }
       refresh();
