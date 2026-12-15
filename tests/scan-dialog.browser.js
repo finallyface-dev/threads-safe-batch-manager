@@ -88,6 +88,107 @@ test('rejects a replacement during the switch to the following tab', async t => 
   assert.match(await page.locator('.status').innerText(), /重新掃描/);
 });
 
+test('waits for a delayed tab selection in the newly opened list', async t => {
+  const page = await setup(t);
+  await page.evaluate(() => {
+    document.querySelector('#open').addEventListener('click', () => {
+      const followers = document.querySelector('[role=tab]');
+      followers.removeAttribute('aria-selected');
+      followers.onclick = () => { window.clickedEarly = true; };
+    });
+  });
+  await scan(page, 1);
+  await page.locator('[role=tab]').first().evaluate(tab => tab.setAttribute('aria-selected', 'true'));
+  await scanned(page);
+  assert.equal(await page.evaluate(() => Boolean(window.clickedEarly)), false);
+  assert.deepEqual(await page.locator('.preview label').allTextContents(), ['@alice']);
+});
+
+test('does not click either of two visible Following tabs', async t => {
+  const page = await setup(t, 'unfollow');
+  await page.evaluate(() => {
+    window.tabClicks = 0;
+    document.querySelector('#open').addEventListener('click', () => {
+      const following = document.querySelector('[role=tab][aria-selected=false]');
+      following.after(following.cloneNode(true));
+      document.querySelector('[role=dialog]').addEventListener('click', event => {
+        if (event.target.matches('[role=tab]')) window.tabClicks += 1;
+      });
+    });
+  });
+  await scan(page, 1);
+  await page.getByRole('button', { name: '掃描並預覽', exact: true }).waitFor({ timeout: 3000 });
+  assert.equal(await page.evaluate(() => window.tabClicks), 0);
+  assert.equal(await page.locator('.start').isEnabled(), false);
+  assert.match(await page.locator('.status').innerText(), /重新掃描/);
+});
+
+test('ignores a stale hidden tab, a hidden label and a tab from a nested dialog', async t => {
+  const page = await setup(t);
+  await page.evaluate(() => {
+    document.querySelector('#open').addEventListener('click', () => {
+      const followers = document.querySelector('[role=tab]');
+      followers.insertAdjacentHTML('beforebegin', `
+        <button role="tab" aria-selected="true" hidden>Following</button>
+        <section role="dialog"><button role="tab" aria-selected="true">Following</button>
+          <div style="height:45px"><a href="/@decoy">decoy</a><button>Following</button></div>
+        </section>`);
+      followers.insertAdjacentHTML('beforeend', '<span aria-label="Following" hidden>Following</span>');
+      document.querySelector('#rows').insertAdjacentHTML('afterbegin', `
+        <div style="height:45px"><a href="/@unrelated">unrelated</a>
+          <section role="dialog"><button>Following</button></section>
+        </div>`);
+    });
+  });
+  await scan(page, 1);
+  await scanned(page);
+  assert.deepEqual(await page.locator('.preview label').allTextContents(), ['@alice']);
+  await page.locator('.start').click();
+  assert.equal(await page.evaluate(() => window.promptCount), 1);
+});
+
+for (const staleSelection of [false, true]) {
+  const scenario = staleSelection ? 'a stale hidden selection' : 'two visible selected tabs';
+  test('rejects ' + scenario + ' before opening the prompt', async t => {
+    const page = await setup(t);
+    await scan(page, 1);
+    await scanned(page);
+    await page.evaluate(stale => {
+      const [followers, following] = document.querySelectorAll('[role=tab]');
+      if (stale) {
+        const hidden = followers.cloneNode(true);
+        hidden.hidden = true;
+        followers.before(hidden);
+        followers.setAttribute('aria-selected', 'false');
+      }
+      following.setAttribute('aria-selected', 'true');
+    }, staleSelection);
+    await page.locator('.start').click();
+    assert.equal(await page.evaluate(() => window.promptCount), 0);
+    assert.equal(await page.locator('.preview input').count(), 0);
+    assert.equal(await page.locator('.start').isEnabled(), false);
+    assert.match(await page.locator('.status').innerText(), /重新掃描/);
+  });
+}
+
+test('a conflicting tab label at final confirmation prevents starting the batch', async t => {
+  const page = await setup(t);
+  await scan(page, 1);
+  await scanned(page);
+  await page.evaluate(() => {
+    window.prompt = () => '移除粉絲';
+    window.confirm = () => {
+      document.querySelector('[role=tab][aria-selected=true]').setAttribute('aria-label', 'Following');
+      return true;
+    };
+  });
+  await page.locator('.start').click();
+  assert.equal(await page.evaluate(() => sessionStorage.length), 0);
+  assert.equal(new URL(page.url()).pathname, '/@owner');
+  assert.equal(await page.locator('.start').isEnabled(), false);
+  assert.match(await page.locator('.status').innerText(), /重新掃描/);
+});
+
 test('changing the dialog during scrolling discards partial results and preserves the replacement scroll position', async t => {
   const page = await setup(t);
   await scan(page, 2);

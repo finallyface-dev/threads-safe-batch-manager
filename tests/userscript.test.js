@@ -177,11 +177,12 @@ assert.equal(primaryRelation.element, headerFollowing);
 assert.equal(primaryRelation.state, 'following');
 assert.equal(profileLinkQueries, 1, 'profile tabs must be scanned only once per relation lookup');
 
-const relationLink = fakeElement({ attrs: { href: '/@alice' }, top: 10 });
-const arbitraryButton = fakeElement({ attrs: { 'aria-label': '其他' }, top: 10 });
-const followingButton = fakeElement({ attrs: { 'aria-label': '追蹤中' }, top: 10 });
-const followButton = fakeElement({ attrs: { 'aria-label': '追蹤對方' }, top: 10 });
 const dialog = fakeElement();
+const inDialog = { '[role="dialog"]': dialog };
+const relationLink = fakeElement({ attrs: { href: '/@alice' }, top: 10, closestMap: inDialog });
+const arbitraryButton = fakeElement({ attrs: { 'aria-label': '其他' }, top: 10, closestMap: inDialog });
+const followingButton = fakeElement({ attrs: { 'aria-label': '追蹤中' }, top: 10, closestMap: inDialog });
+const followButton = fakeElement({ attrs: { 'aria-label': '追蹤對方' }, top: 10, closestMap: inDialog });
 const makeRow = (button) => fakeElement({
   height: 60,
   queries: {
@@ -203,20 +204,20 @@ row.parentElement = dialog;
 assert.equal(api.relationRowForLink(relationLink, dialog, api.MODE.REMOVE_FOLLOWERS), row);
 
 const collectedHandles = new Set(['alice']);
-const duplicateLink = fakeElement({ attrs: { href: '/@Alice' } });
+const duplicateLink = fakeElement({ attrs: { href: '/@Alice' }, closestMap: inDialog });
 duplicateLink.parentElement = row;
-const collectionDialog = fakeElement({ queries: { 'a[href^="/@"]': [duplicateLink] } });
+dialog.querySelectorAll = (selector) => selector === 'a[href^="/@"]' ? [duplicateLink] : [];
 let duplicateRowQueries = 0;
 const originalRowQuery = row.querySelectorAll;
 row.querySelectorAll = (selector) => {
   duplicateRowQueries += 1;
   return originalRowQuery(selector);
 };
-api.collectHandles(collectionDialog, 'owner', collectedHandles, api.MODE.REMOVE_FOLLOWERS, 50);
+api.collectHandles(dialog, 'owner', collectedHandles, api.MODE.REMOVE_FOLLOWERS, 50);
 assert.equal(duplicateRowQueries, 0, 'already validated handles must skip duplicate row scans');
 row.querySelectorAll = originalRowQuery;
 const cappedHandles = new Set();
-api.collectHandles(collectionDialog, 'owner', cappedHandles, api.MODE.REMOVE_FOLLOWERS, 0);
+api.collectHandles(dialog, 'owner', cappedHandles, api.MODE.REMOVE_FOLLOWERS, 0);
 assert.equal(cappedHandles.size, 0, 'collection must respect its requested limit');
 
 storage.set(api.CONFIG.storageKey, JSON.stringify(validState));

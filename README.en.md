@@ -8,6 +8,12 @@ If you find this script useful, please give it a star on [GitHub](https://github
 
 [繁體中文](README.md)
 
+## 1.3.12 changes
+
+The toolkit checks the visible **Followers** and **Following** tabs in the current list during scanning and confirmation. If tabs are duplicated, both are selected, or their labels conflict, it stops and asks you to scan again. The scan ignores accounts and buttons from other dialogs.
+
+The large-batch warning now follows your selection. It appears when you select more than 25 accounts and clears when you reduce the selection to 25 or fewer.
+
 ## 1.3.11 changes
 
 When a post contains a collapsible details section, **Copy post text** copies only its visible summary while the section is closed. Expand it and copy again to include the body. If the link that identifies the post is inside the section, both copy buttons update as you open or close it.

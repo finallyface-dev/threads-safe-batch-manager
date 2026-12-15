@@ -3,7 +3,7 @@
 // @name:zh-TW   Threads 工具箱｜粉絲管理・文字複製・乾淨連結
 // @name:en      Threads Toolkit — Follower Manager, Copy Text & Clean Links
 // @namespace    urn:userscript:threads-safe-batch-manager
-// @version      1.3.11
+// @version      1.3.12
 // @description  在 Threads 加入實用工具：預覽並勾選帳號後批次移除粉絲或取消追蹤，也能複製貼文文字與乾淨連結。提供操作確認、暫停、停止及等待時間估算。
 // @description:zh-TW 在 Threads 加入實用工具：預覽並勾選帳號後批次移除粉絲或取消追蹤，也能複製貼文文字與乾淨連結。提供操作確認、暫停、停止及等待時間估算。
 // @description:en Useful tools for Threads: preview and select accounts to remove followers or unfollow in batches, copy post text, and copy clean links. Includes confirmation, pause, stop, and waiting-time estimates.
@@ -714,6 +714,7 @@
     }
 
     const summary = document.createElement('p');
+    summary.ariaLive = 'polite';
     const list = document.createElement('div');
     list.style.cssText = 'max-height:180px;overflow:auto;display:grid;gap:6px';
     const checkboxes = [];
@@ -725,7 +726,10 @@
       const seconds = clampInteger(runtime.ui.delay.value,
         CONFIG.minDelayMs / 1000, CONFIG.maxDelayMs / 1000, CONFIG.defaultDelayMs / 1000);
       const minutes = Math.ceil(Math.max(0, runtime.preview.length - 1) * seconds / 60);
-      summary.textContent = `已選 ${runtime.preview.length}/${handles.length} 筆。等待間隔約 ${minutes} 分鐘，另需頁面載入與確認時間。`;
+      const largeBatch = runtime.preview.length > CONFIG.largeBatchWarningThreshold;
+      summary.dataset.tone = largeBatch ? 'warning' : 'normal';
+      summary.textContent = `已選 ${runtime.preview.length}/${handles.length} 筆。等待間隔約 ${minutes} 分鐘，另需頁面載入與確認時間。` +
+        (largeBatch ? ` 已選超過 ${CONFIG.largeBatchWarningThreshold} 筆，較容易觸發 Threads 限制，建議分批執行。` : '');
       runtime.ui.startButton.disabled = runtime.scanning || runtime.preview.length === 0;
     };
     for (const handle of handles) {
@@ -893,7 +897,9 @@
           overflow-wrap: anywhere;
           font-size: 12px;
         }
-        .status[data-tone="warning"] { background: #fff4e5; color: #7a2e0e; }
+        .preview p { margin: 0 0 8px; }
+        .preview [data-tone="warning"] { padding: 8px; border-radius: 6px; }
+        [data-tone="warning"] { background: #fff4e5; color: #7a2e0e; }
         .status[data-tone="success"] { background: #ecfdf3; color: #027a48; }
         .status[data-tone="danger"] { background: #fef3f2; color: #b42318; }
         .actions {
@@ -1009,59 +1015,51 @@
     syncUiFromState();
   }
 
-  function relationDialogs() {
-    const dialogs = visibleElements(document, '[role="dialog"]');
-    return dialogs.filter((dialog) => {
-      const tabs = visibleElements(dialog, '[role="tab"]');
-      const hasFollowers = tabs.some((tab) => relationTabMatches(tab, LABELS.followersTab));
-      const hasFollowing = tabs.some((tab) => relationTabMatches(tab, LABELS.followingTab));
-      return hasFollowers && hasFollowing;
-    });
+  function relationTabMatches(element, patterns) {
+    // textContent would also include labels from hidden copies of a tab.
+    const labels = [element.getAttribute('aria-label'), element.getAttribute('title'), element.innerText];
+    return labels.map(normalizeText).some((label) => patterns.some((pattern) => pattern.test(label)));
   }
 
-  function relationDialog() {
-    const dialogs = relationDialogs();
-    return dialogs.length === 1 ? dialogs[0] : null;
+  function readRelationList(dialog) {
+    const tabs = [...dialog.querySelectorAll('[role="tab"]')].filter((tab) =>
+      tab.closest('[role="dialog"]') === dialog && isContentVisible(tab));
+    const followers = [];
+    const following = [];
+    for (const tab of tabs) {
+      const labels = [...tab.querySelectorAll('[aria-label], [role="button"], button')].filter((element) =>
+        element.closest('[role="tab"]') === tab && element.closest('[role="dialog"]') === dialog &&
+        isContentVisible(element));
+      labels.push(tab);
+      if (labels.some((element) => relationTabMatches(element, LABELS.followersTab))) followers.push(tab);
+      if (labels.some((element) => relationTabMatches(element, LABELS.followingTab))) following.push(tab);
+    }
+    if (!followers.length || !following.length) return null;
+
+    // Keep ambiguous lists in the dialog count, but never use them to choose a target.
+    const selected = tabs.filter((tab) => tab.getAttribute('aria-selected') === 'true');
+    if (followers.length !== 1 || following.length !== 1 || followers[0] === following[0] || selected.length > 1) {
+      return { dialog, mode: null };
+    }
+    if (!selected.length) return { dialog, pending: true };
+    let mode = null;
+    if (selected[0] === followers[0]) mode = MODE.REMOVE_FOLLOWERS;
+    if (selected[0] === following[0]) mode = MODE.UNFOLLOW;
+    return { dialog, mode, followers: followers[0], following: following[0] };
   }
 
-  function relationTabMatches(tab, patterns) {
-    if (matchesLabels(tab, patterns)) {
-      return true;
-    }
-
-    return [...tab.querySelectorAll('[aria-label], [role="button"], button')]
-      .some((element) => matchesLabels(element, patterns));
+  function relationLists() {
+    return visibleElements(document, '[role="dialog"]').map(readRelationList).filter(Boolean);
   }
 
-  function relationTab(dialog, mode) {
-    const patterns = mode === MODE.REMOVE_FOLLOWERS ? LABELS.followersTab : LABELS.followingTab;
-    const tabs = visibleElements(dialog, '[role="tab"]');
-    const tab = tabs.find((candidate) => relationTabMatches(candidate, patterns));
-    if (!tab) {
-      return null;
-    }
-
-    const nestedButton = visibleElements(tab, '[role="button"], button')
-      .find((candidate) => matchesLabels(candidate, patterns));
-    return nestedButton || tab;
-  }
-
-  function selectedRelationMode(dialog) {
-    const selectedTab = dialog.querySelector('[role="tab"][aria-selected="true"]');
-    if (!selectedTab) {
-      return null;
-    }
-    if (relationTabMatches(selectedTab, LABELS.followersTab)) {
-      return MODE.REMOVE_FOLLOWERS;
-    }
-    if (relationTabMatches(selectedTab, LABELS.followingTab)) {
-      return MODE.UNFOLLOW;
-    }
-    return null;
+  function uniqueRelationList() {
+    const lists = relationLists();
+    return lists.length === 1 ? lists[0] : null;
   }
 
   function listMatchesScan(dialog, mode) {
-    return Boolean(dialog && relationDialog() === dialog && selectedRelationMode(dialog) === mode);
+    const list = uniqueRelationList();
+    return Boolean(list && list.dialog === dialog && list.mode === mode);
   }
 
   function assertScanList(dialog, mode) {
@@ -1070,9 +1068,28 @@
     }
   }
 
+  async function waitForListSelection(dialog, expectedMode) {
+    const list = await waitForScan(() => {
+      const current = uniqueRelationList();
+      if (!dialog.isConnected || (current && current.dialog !== dialog)) {
+        throw new SafetyPauseError('名單視窗已更換。請關閉名單後重新掃描。');
+      }
+      if (!current || current.pending) return null;
+      if (!current.mode) {
+        throw new SafetyPauseError('無法唯一確認粉絲／追蹤中分頁。請關閉名單後重新掃描。');
+      }
+      if (expectedMode && current.mode !== expectedMode) return null;
+      return current;
+    });
+    if (!list) {
+      throw new SafetyPauseError('無法確認選取的分頁。請關閉名單後重新掃描。');
+    }
+    return list;
+  }
+
   async function ensureRelationDialog(mode) {
     assertScanNotCancelled();
-    if (relationDialogs().length > 0) {
+    if (relationLists().length > 0) {
       throw new SafetyPauseError('畫面上已有粉絲／追蹤清單。請先關閉舊視窗，再重新掃描。');
     }
 
@@ -1096,12 +1113,13 @@
     assertScanNotCancelled();
     clickVisibleElement(followerCountButton);
     const dialog = await waitForScan(() => {
-      const candidate = relationDialog();
-      return candidate && !beforeDialogs.has(candidate) ? candidate : null;
+      const candidate = uniqueRelationList();
+      return candidate && !beforeDialogs.has(candidate.dialog) ? candidate.dialog : null;
     });
     if (!dialog) {
-      throw new SafetyPauseError('無法確認是本次新開啟的粉絲／追蹤清單。');
+      throw new SafetyPauseError('無法確認是本次新開啟的粉絲／追蹤清單。請關閉名單後重新掃描。');
     }
+    const list = await waitForListSelection(dialog);
 
     const currentOwnHandle = getOwnHandle();
     const currentProfileHandle = handleFromPath();
@@ -1111,25 +1129,19 @@
       throw new SafetyPauseError('清單開啟後無法再次確認底層仍是本人個人檔案，已停止掃描。');
     }
 
-    if (selectedRelationMode(dialog) !== mode) {
-      const tab = relationTab(dialog, mode);
-      if (!tab) {
-        throw new SafetyPauseError('找不到指定的粉絲／追蹤分頁。');
+    if (list.mode !== mode) {
+      const tab = mode === MODE.REMOVE_FOLLOWERS ? list.followers : list.following;
+      const patterns = mode === MODE.REMOVE_FOLLOWERS ? LABELS.followersTab : LABELS.followingTab;
+      const buttons = [...tab.querySelectorAll('[role="button"], button')].filter((button) =>
+        button.closest('[role="tab"]') === tab && button.closest('[role="dialog"]') === dialog &&
+        isContentVisible(button) && relationTabMatches(button, patterns));
+      if (buttons.length > 1) {
+        throw new SafetyPauseError('無法唯一確認分頁按鈕。請關閉名單後重新掃描。');
       }
       assertScanNotCancelled();
-      clickVisibleElement(tab);
+      clickVisibleElement(buttons[0] || tab);
 
-      const selected = await waitForScan(() => {
-        const currentDialog = relationDialog();
-        if (!dialog.isConnected || (currentDialog && currentDialog !== dialog)) {
-          throw new SafetyPauseError('切換分頁時名單視窗已更換。請關閉名單後重新掃描。');
-        }
-        return currentDialog === dialog && selectedRelationMode(dialog) === mode;
-      });
-
-      if (!selected) {
-        throw new SafetyPauseError('無法切換到指定名單。');
-      }
+      await waitForListSelection(dialog, mode);
       await sleepDuringScan(CONFIG.scanStepDelayMs);
       assertScanList(dialog, mode);
       if (!underlyingOwnProfileMatches(expectedOwnHandle)) {
@@ -1143,7 +1155,7 @@
   function findScrollContainer(dialog) {
     const candidates = [dialog, ...dialog.querySelectorAll('div')]
       .filter((element) => {
-        if (!isVisible(element) || element.clientHeight < 100) {
+        if (element.closest('[role="dialog"]') !== dialog || !isVisible(element) || element.clientHeight < 100) {
           return false;
         }
         return element.scrollHeight > element.clientHeight + 40;
@@ -1175,15 +1187,18 @@
 
       const rowHandles = new Set(
         [...node.querySelectorAll('a[href^="/@"]')]
+          .filter((anchor) => anchor.closest('[role="dialog"]') === dialog)
           .map((anchor) => handleFromHref(anchor.getAttribute('href')))
           .filter(Boolean)
           .map((handle) => handle.toLowerCase())
       );
-      const rowActions = visibleElements(node, 'button, [role="button"]')
-        .filter((button) => matchesLabels(button, relationPatterns));
+      if (rowHandles.size !== 1) continue;
+      const hasRowAction = [...node.querySelectorAll('button, [role="button"]')]
+        .some((button) => button.closest('[role="dialog"]') === dialog &&
+          isContentVisible(button) && matchesLabels(button, relationPatterns));
       const rect = node.getBoundingClientRect();
 
-      if (rowHandles.size === 1 && rowActions.length >= 1 && rect.height >= 32 && rect.height <= 360) {
+      if (hasRowAction && rect.height >= 32 && rect.height <= 360) {
         return node;
       }
     }
@@ -1193,11 +1208,12 @@
 
   function collectHandles(dialog, ownHandle, collection, mode, limit = CONFIG.maxBatchSize) {
     const normalizedOwnHandle = ownHandle.toLowerCase();
-    const links = visibleElements(dialog, 'a[href^="/@"]');
+    const links = dialog.querySelectorAll('a[href^="/@"]');
     for (const link of links) {
       if (collection.size >= limit) {
         break;
       }
+      if (link.closest('[role="dialog"]') !== dialog) continue;
       const handle = handleFromHref(link.getAttribute('href'));
       if (!handle) {
         continue;
@@ -1207,7 +1223,7 @@
         continue;
       }
 
-      if (!relationRowForLink(link, dialog, mode)) {
+      if (!isContentVisible(link) || !relationRowForLink(link, dialog, mode)) {
         continue;
       }
 
@@ -1226,12 +1242,13 @@
     let stableRounds = 0;
     let previousCount = 0;
 
-    const firstProfileLink = await waitForScan(() => {
+    const hasProfileLink = await waitForScan(() => {
       assertScanList(dialog, mode);
-      return dialog.querySelector('a[href^="/@"]');
+      return [...dialog.querySelectorAll('a[href^="/@"]')].some((link) =>
+        link.closest('[role="dialog"]') === dialog && isContentVisible(link));
     });
 
-    if (!firstProfileLink) {
+    if (!hasProfileLink) {
       return { handles: [], ownHandle };
     }
 
@@ -1346,13 +1363,7 @@
       runtime.previewOwnHandle = previewResult.ownHandle;
       runtime.previewDialog = previewResult.dialog;
       showPreview(handles);
-      const largeBatch = handles.length > CONFIG.largeBatchWarningThreshold;
-      updateStatus(
-        largeBatch
-          ? `預覽完成，共 ${handles.length} 筆。大型批次較容易觸發 Threads 限制，建議分批執行。`
-          : `預覽完成。尚未執行任何 ${modeName(mode)} 動作。`,
-        largeBatch ? 'warning' : 'success'
-      );
+      updateStatus(`預覽完成。尚未執行任何 ${modeName(mode)} 動作。`, 'success');
     } catch (error) {
       if (error instanceof StopRequestedError) {
         updateStatus('掃描已停止，沒有執行移除動作。', 'warning');
@@ -2409,7 +2420,7 @@
       !(node.localName === 'summary' && node.matches(':first-of-type'));
   }
 
-  function postStyleHidesContent(style) {
+  function styleHidesContent(style) {
     if (style.display === 'none' || ['hidden', 'collapse'].includes(style.visibility) || Number(style.opacity) === 0) {
       return true;
     }
@@ -2421,16 +2432,15 @@
     return true;
   }
 
-  function isPostElementVisible(element) {
+  function isContentVisible(element) {
     if (!isVisible(element)) {
       return false;
     }
-    // A permalink can retain its own box while an ancestor hides the entire post.
-    // Keep this stricter check local to the optional post tools.
+    // A tab or permalink can keep its layout box when an ancestor hides its content.
     for (let parent = element; parent; parent = parent.parentElement) {
       if (isClosedDetailsBodyChild(parent)) return false;
       const style = window.getComputedStyle(parent);
-      if (parent.hidden || parent.getAttribute('aria-hidden') === 'true' || postStyleHidesContent(style)) {
+      if (parent.hidden || parent.getAttribute('aria-hidden') === 'true' || styleHidesContent(style)) {
         return false;
       }
     }
@@ -2439,7 +2449,7 @@
 
   function currentPostUrl(article) {
     const urls = new Set([...article.querySelectorAll('a[href]')]
-      .filter((link) => link.closest(POST_CONTAINER_SELECTOR) === article && isPostElementVisible(link))
+      .filter((link) => link.closest(POST_CONTAINER_SELECTOR) === article && isContentVisible(link))
       .map((link) => cleanPostUrl(link.getAttribute('href'), link.baseURI)).filter(Boolean));
     return urls.size === 1 ? [...urls][0] : null;
   }
@@ -2452,7 +2462,7 @@
         if (node.closest(articleSelector) !== article || node.closest(`a, ${excludedSelector}`)) {
           return false;
         }
-        return isPostElementVisible(node);
+        return isContentVisible(node);
       });
     const candidateSet = new Set(candidates);
     const roots = candidates.filter((node) => {
@@ -2490,7 +2500,7 @@
         return;
       }
       const style = window.getComputedStyle(node);
-      if (postStyleHidesContent(style)) {
+      if (styleHidesContent(style)) {
         return;
       }
       if (node.tagName === 'BR') {
@@ -2574,7 +2584,7 @@
       }
       document.querySelectorAll(toolbarSelector).forEach((toolbar) => {
         const article = toolbar.parentElement;
-        if (!article?.matches(POST_CONTAINER_SELECTOR) || !isPostElementVisible(article) ||
+        if (!article?.matches(POST_CONTAINER_SELECTOR) || !isContentVisible(article) ||
           article.closest('[role="dialog"]') || !currentPostUrl(article)) {
           toolbar.remove();
         }
@@ -2582,7 +2592,7 @@
       for (const article of visibleElements(document, POST_CONTAINER_SELECTOR)) {
         const hasOwnToolbar = [...article.querySelectorAll(toolbarSelector)]
           .some((toolbar) => toolbar.closest(POST_CONTAINER_SELECTOR) === article);
-        if (hasOwnToolbar || !isPostElementVisible(article) || article.closest('[role="dialog"]')) {
+        if (hasOwnToolbar || !isContentVisible(article) || article.closest('[role="dialog"]')) {
           continue;
         }
         if (!currentPostUrl(article)) {
@@ -2601,7 +2611,7 @@
             event.preventDefault();
             event.stopPropagation();
             try {
-              if (!toggle.checked || !isPostElementVisible(article) || article.closest('[role="dialog"]') ||
+              if (!toggle.checked || !isContentVisible(article) || article.closest('[role="dialog"]') ||
                 /\/(?:login|settings|direct|messages|accounts)(?:\/|$)/i.test(window.location.pathname)) {
                 throw new Error('目前頁面無法使用貼文工具。');
               }

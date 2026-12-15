@@ -133,6 +133,27 @@ test('preview selection keeps original order, permits reselecting, and updates e
   assert.equal(ui.delay.onchange, null);
 });
 
+test('the preview warns only when more than 25 accounts are currently selected', () => {
+  const { api } = createFixture();
+  api.showPreview(Array.from({ length: 26 }, (_, index) => `user${index}`));
+  const [summary, controls, list] = api.runtime.ui.preview.children;
+  const [selectAll, clearAll] = controls.children;
+  const firstBox = list.children[0].children[0];
+  const warning = /Threads 限制/;
+
+  assert.match(summary.textContent, warning);
+  firstBox.checked = false;
+  firstBox.dispatch('change');
+  assert.equal(api.runtime.preview.length, 25);
+  assert.doesNotMatch(summary.textContent, warning);
+  clearAll.dispatch('click');
+  assert.equal(api.runtime.preview.length, 0);
+  assert.doesNotMatch(summary.textContent, warning);
+  selectAll.dispatch('click');
+  assert.equal(api.runtime.preview.length, 26);
+  assert.match(summary.textContent, warning);
+});
+
 test('UI refresh keeps stop-scan button usable while preventing batch start', () => {
   const { api } = createFixture();
   api.runtime.scanning = true;
