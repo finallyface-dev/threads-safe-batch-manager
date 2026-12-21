@@ -8,6 +8,12 @@ If you find this script useful, please give it a star on [GitHub](https://github
 
 [繁體中文](README.md)
 
+## 1.3.13 changes
+
+The final confirmation shows up to the first three selected accounts in processing order, the interval between accounts, and the total expected wait. If you select four accounts with a 10-second interval, the preview and confirmation both show 30 seconds of waiting. Page loads and confirmations take extra time.
+
+If your selection or interval changes during confirmation, the toolkit keeps your latest choices and asks you to review them again. It checks each account even when the count stays the same. If the batch limit changes or a preview checkbox is replaced, you need to scan again.
+
 ## 1.3.12 changes
 
 The toolkit checks the visible **Followers** and **Following** tabs in the current list during scanning and confirmation. If tabs are duplicated, both are selected, or their labels conflict, it stops and asks you to scan again. The scan ignores accounts and buttons from other dialogs.

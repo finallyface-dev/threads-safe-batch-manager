@@ -121,16 +121,47 @@ test('preview selection keeps original order, permits reselecting, and updates e
   controls.children[1].dispatch('click');
   assert.equal(api.runtime.preview.length, 0);
   assert.equal(ui.startButton.disabled, true);
+  assert.match(summary.textContent, /已選 0\/4 筆\D*0 秒/);
+  boxes[0].checked = true;
+  boxes[0].dispatch('change');
+  assert.match(summary.textContent, /已選 1\/4 筆\D*0 秒/);
   controls.children[0].dispatch('click');
   assert.deepEqual(Array.from(api.runtime.preview), handles);
-  assert.match(summary.textContent, /已選 4\/4 筆.*約 1 分鐘/);
+  assert.match(summary.textContent, /已選 4\/4 筆\D*30 秒/);
   ui.delay.value = '30';
   ui.delay.dispatch('input');
-  assert.match(summary.textContent, /已選 4\/4 筆.*約 2 分鐘/);
+  assert.match(summary.textContent, /已選 4\/4 筆\D*1 分 30 秒/);
+  boxes[1].checked = false;
+  boxes[1].dispatch('change');
+  assert.match(summary.textContent, /已選 3\/4 筆\D*1 分鐘/);
   assert.equal(ui.startButton.disabled, false);
   api.showPreview([]);
   assert.equal(ui.delay.oninput, null, 'old preview must not be revived by input');
   assert.equal(ui.delay.onchange, null);
+});
+
+test('a full 50-account batch has 49 waiting intervals', () => {
+  const { api } = createFixture();
+  api.runtime.ui.delay.value = '30';
+  api.showPreview(Array.from({ length: 50 }, (_, index) => `user${index}`));
+  const [summary] = api.runtime.ui.preview.children;
+  assert.match(summary.textContent, /已選 50\/50 筆\D*24 分 30 秒/);
+});
+
+test('events from a replaced preview cannot change the current selection', () => {
+  const { api } = createFixture();
+  const ui = api.runtime.ui;
+  api.showPreview(['alice', 'bob']);
+  const [, oldControls, oldList] = ui.preview.children;
+  const oldBox = oldList.children[0].children[0];
+  api.showPreview(['carol']);
+
+  oldBox.checked = false;
+  oldBox.dispatch('change');
+  assert.deepEqual(Array.from(api.runtime.preview), ['carol']);
+  oldControls.children[1].dispatch('click');
+  assert.deepEqual(Array.from(api.runtime.preview), ['carol']);
+  assert.equal(ui.startButton.disabled, false);
 });
 
 test('the preview warns only when more than 25 accounts are currently selected', () => {

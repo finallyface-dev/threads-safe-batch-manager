@@ -63,6 +63,24 @@ async function scanned(page) {
   await page.getByRole('button', { name: '掃描並預覽', exact: true }).waitFor();
 }
 
+async function previewAccounts(t, handles = ['alice', 'bob'], mode = 'removeFollowers') {
+  const page = await setup(t, mode);
+  await page.locator('#list').evaluate((template, accounts) => {
+    const alice = template.content.querySelector('.row');
+    for (const handle of accounts) {
+      const row = alice.cloneNode(true);
+      row.querySelector('a').href = '/@' + handle;
+      row.querySelector('a').textContent = handle;
+      alice.before(row);
+    }
+    alice.remove();
+  }, handles);
+  await scan(page, handles.length);
+  await scanned(page);
+  assert.deepEqual(await page.locator('.preview label').allTextContents(), handles.map(handle => '@' + handle));
+  return page;
+}
+
 test('rejects a replacement while waiting for the first account', async t => {
   const page = await setup(t);
   await page.evaluate(() => {
@@ -241,6 +259,125 @@ test('rejects an account switch during confirmation with the original dialog sti
   assert.match(await page.locator('.status').innerText(), /重新掃描/);
 });
 
+test('final confirmation lists accounts in order and shows the actual interval and total wait', async t => {
+  const page = await previewAccounts(t);
+  await page.evaluate(() => {
+    window.prompt = () => '移除粉絲';
+    window.confirm = message => { window.finalMessage = message; return false; };
+  });
+  await page.locator('.start').click();
+  const message = await page.evaluate(() => window.finalMessage);
+  assert.match(message, /@alice[\s\S]*@bob/);
+  assert.match(message, /每筆間隔 10 秒/);
+  assert.match(message, /共等待 10 秒/);
+  assert.equal(await page.evaluate(() => sessionStorage.length), 0);
+  assert.equal(new URL(page.url()).pathname, '/@owner');
+});
+
+test('unfollow shows three selected names and times all four selected accounts', async t => {
+  const page = await previewAccounts(t, ['alice', 'bob', 'carol', 'dave', 'eve'], 'unfollow');
+  await page.getByLabel('@bob', { exact: true }).uncheck();
+  await page.locator('.delay-input').fill('30');
+  assert.match(await page.locator('.preview p').innerText(), /共等待 1 分 30 秒/);
+  await page.evaluate(() => {
+    window.prompt = () => '取消追蹤';
+    window.confirm = message => { window.finalMessage = message; return false; };
+  });
+  await page.locator('.start').click();
+  const message = await page.evaluate(() => window.finalMessage);
+  assert.match(message, /取消追蹤 4 筆/);
+  assert.match(message, /前 3 筆為 @alice、@carol、@dave/);
+  assert.doesNotMatch(message, /@bob|@eve/);
+  assert.match(message, /每筆間隔 30 秒，預計共等待 1 分 30 秒/);
+  assert.equal(await page.evaluate(() => sessionStorage.length), 0);
+});
+
+test('a replacement interval field during confirmation invalidates the panel', async t => {
+  const page = await previewAccounts(t);
+  await page.locator('.delay-input').evaluate(input => {
+    window.prompt = () => '移除粉絲';
+    window.confirm = () => {
+      const replacement = input.cloneNode(true);
+      replacement.value = '30';
+      input.replaceWith(replacement);
+      return true;
+    };
+  });
+  await page.locator('.start').click();
+  assert.equal(await page.evaluate(() => sessionStorage.length), 0);
+  assert.equal(new URL(page.url()).pathname, '/@owner');
+  assert.match(await page.locator('.status').innerText(), /重新整理/);
+});
+
+test('a selection change during the typed prompt requires a new confirmation for the revised list', async t => {
+  const page = await previewAccounts(t);
+  await page.getByLabel('@alice', { exact: true }).evaluate(alice => {
+    window.finalMessages = [];
+    window.prompt = () => {
+      window.promptCount += 1;
+      if (window.promptCount === 1) alice.click();
+      return '移除粉絲';
+    };
+    window.confirm = message => { window.finalMessages.push(message); return false; };
+  });
+  await page.locator('.start').click();
+  assert.deepEqual(await page.evaluate(() => window.finalMessages), []);
+  assert.equal(await page.evaluate(() => sessionStorage.length), 0);
+  assert.equal(await page.getByLabel('@alice', { exact: true }).isChecked(), false);
+  assert.equal(await page.getByLabel('@bob', { exact: true }).isChecked(), true);
+  assert.equal(await page.locator('.start').isEnabled(), true);
+  await page.locator('.start').click();
+  assert.equal(await page.evaluate(() => window.promptCount), 2);
+  const messages = await page.evaluate(() => window.finalMessages);
+  assert.equal(messages.length, 1);
+  assert.match(messages[0], /@bob/);
+  assert.doesNotMatch(messages[0], /@alice/);
+});
+
+test('a replacement checkbox with the same value cannot stand in for the scanned control', async t => {
+  const page = await previewAccounts(t);
+  await page.getByLabel('@alice', { exact: true }).evaluate(box => box.replaceWith(box.cloneNode(true)));
+  await page.locator('.start').click();
+  assert.equal(await page.evaluate(() => window.promptCount), 0);
+  assert.equal(await page.evaluate(() => sessionStorage.length), 0);
+});
+
+test('a checkbox change without a change event prevents a stale prompt', async t => {
+  const page = await previewAccounts(t);
+  await page.getByLabel('@alice', { exact: true }).evaluate(box => { box.checked = false; });
+  await page.locator('.start').click();
+  assert.equal(await page.evaluate(() => window.promptCount), 0);
+  assert.equal(await page.evaluate(() => sessionStorage.length), 0);
+});
+
+for (const change of ['selected account', 'delay', 'batch limit']) {
+  test(`changing the ${change} during final confirmation prevents handoff`, async t => {
+    const page = await previewAccounts(t);
+    await page.getByLabel('@bob', { exact: true }).uncheck();
+    await page.locator('.body').evaluate((panel, field) => {
+      window.prompt = () => '移除粉絲';
+      window.confirm = () => {
+        window.confirmed = true;
+        if (field === 'selected account') {
+          // Both clicks fire change events, leaving the same number selected.
+          const [alice, bob] = panel.querySelectorAll('.preview input');
+          alice.click();
+          bob.click();
+        } else if (field === 'delay') {
+          panel.querySelector('.delay-input').value = '20';
+        } else {
+          panel.querySelector('.limit-input').value = '1';
+        }
+        return true;
+      };
+    }, change);
+    await page.locator('.start').click();
+    assert.equal(await page.evaluate(() => sessionStorage.length), 0);
+    assert.equal(new URL(page.url()).pathname, '/@owner');
+    assert.equal(await page.evaluate(() => window.confirmed), true);
+  });
+}
+
 test('rows can load inside the same dialog and the confirmed selection starts a batch', async t => {
   const page = await setup(t);
   await scan(page, 2);
@@ -254,9 +391,11 @@ test('rows can load inside the same dialog and the confirmed selection starts a 
   await scanned(page);
   assert.equal(await page.locator('.preview input').count(), 2);
   await page.getByLabel('@alice', { exact: true }).uncheck();
+  await page.locator('.delay-input').fill('20');
   await page.evaluate(() => { window.prompt = () => '移除粉絲'; window.confirm = () => true; });
   await Promise.all([page.waitForURL('**/@bob'), page.locator('.start').click()]);
   const state = await page.evaluate(() => JSON.parse(sessionStorage.getItem('threads-safe-batch-manager.state.v1')));
   assert.deepEqual(state.queue, ['bob']);
+  assert.equal(state.delayMs, 20000);
   assert.equal(state.status, 'handoff');
 });

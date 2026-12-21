@@ -3,7 +3,7 @@
 // @name:zh-TW   Threads 工具箱｜粉絲管理・文字複製・乾淨連結
 // @name:en      Threads Toolkit — Follower Manager, Copy Text & Clean Links
 // @namespace    urn:userscript:threads-safe-batch-manager
-// @version      1.3.12
+// @version      1.3.13
 // @description  在 Threads 加入實用工具：預覽並勾選帳號後批次移除粉絲或取消追蹤，也能複製貼文文字與乾淨連結。提供操作確認、暫停、停止及等待時間估算。
 // @description:zh-TW 在 Threads 加入實用工具：預覽並勾選帳號後批次移除粉絲或取消追蹤，也能複製貼文文字與乾淨連結。提供操作確認、暫停、停止及等待時間估算。
 // @description:en Useful tools for Threads: preview and select accounts to remove followers or unfollow in batches, copy post text, and copy clean links. Includes confirmation, pause, stop, and waiting-time estimates.
@@ -169,6 +169,7 @@
 
   const runtime = {
     preview: [],
+    previewForm: null,
     previewMode: null,
     previewOwnHandle: null,
     previewDialog: null,
@@ -700,7 +701,28 @@
     runtime.ui.status.dataset.tone = tone;
   }
 
-  function showPreview(handles) {
+  function batchWaitText(count, intervalSeconds) {
+    const totalSeconds = Math.max(0, count - 1) * intervalSeconds;
+    const minutes = Math.floor(totalSeconds / 60);
+    const seconds = totalSeconds % 60;
+    if (!minutes) {
+      return `${seconds} 秒`;
+    }
+    return seconds ? `${minutes} 分 ${seconds} 秒` : `${minutes} 分鐘`;
+  }
+
+  function previewDelaySeconds() {
+    return clampInteger(runtime.ui.delay.value,
+      CONFIG.minDelayMs / 1000, CONFIG.maxDelayMs / 1000, CONFIG.defaultDelayMs / 1000);
+  }
+
+  function selectedHandles({ handles, checkboxes }) {
+    return handles.filter((_handle, index) => checkboxes[index].checked);
+  }
+
+  function showPreview(handles, limit = CONFIG.maxBatchSize) {
+    runtime.previewForm = null;
+    runtime.preview = [];
     if (!runtime.ui) {
       return;
     }
@@ -718,20 +740,23 @@
     const list = document.createElement('div');
     list.style.cssText = 'max-height:180px;overflow:auto;display:grid;gap:6px';
     const checkboxes = [];
-    const updateSelection = () => {
-      if (readState()) {
+    const form = { handles, limit, list, checkboxes, delaySeconds: null, updateSelection };
+    runtime.previewForm = form;
+
+    function updateSelection() {
+      if (runtime.previewForm !== form || readState()) {
         return;
       }
-      runtime.preview = handles.filter((_handle, index) => checkboxes[index].checked);
-      const seconds = clampInteger(runtime.ui.delay.value,
-        CONFIG.minDelayMs / 1000, CONFIG.maxDelayMs / 1000, CONFIG.defaultDelayMs / 1000);
-      const minutes = Math.ceil(Math.max(0, runtime.preview.length - 1) * seconds / 60);
+      runtime.preview = selectedHandles(form);
+      form.delaySeconds = previewDelaySeconds();
+      const wait = batchWaitText(runtime.preview.length, form.delaySeconds);
       const largeBatch = runtime.preview.length > CONFIG.largeBatchWarningThreshold;
       summary.dataset.tone = largeBatch ? 'warning' : 'normal';
-      summary.textContent = `已選 ${runtime.preview.length}/${handles.length} 筆。等待間隔約 ${minutes} 分鐘，另需頁面載入與確認時間。` +
+      summary.textContent = `已選 ${runtime.preview.length}/${handles.length} 筆。預計共等待 ${wait}，另需頁面載入與確認時間。` +
         (largeBatch ? ` 已選超過 ${CONFIG.largeBatchWarningThreshold} 筆，較容易觸發 Threads 限制，建議分批執行。` : '');
       runtime.ui.startButton.disabled = runtime.scanning || runtime.preview.length === 0;
-    };
+    }
+
     for (const handle of handles) {
       const label = document.createElement('label');
       label.style.cssText = 'display:flex;align-items:center;gap:8px';
@@ -750,7 +775,7 @@
       button.type = 'button';
       button.textContent = text;
       button.addEventListener('click', () => {
-        if (runtime.scanning || readState()) {
+        if (runtime.previewForm !== form || runtime.scanning || readState()) {
           return;
         }
         checkboxes.forEach((checkbox) => { checkbox.checked = checked; });
@@ -1000,7 +1025,6 @@
   }
 
   function clearPreview() {
-    runtime.preview = [];
     runtime.previewMode = null;
     runtime.previewOwnHandle = null;
     runtime.previewDialog = null;
@@ -1358,11 +1382,10 @@
         return;
       }
 
-      runtime.preview = handles;
       runtime.previewMode = mode;
       runtime.previewOwnHandle = previewResult.ownHandle;
       runtime.previewDialog = previewResult.dialog;
-      showPreview(handles);
+      showPreview(handles, limit);
       updateStatus(`預覽完成。尚未執行任何 ${modeName(mode)} 動作。`, 'success');
     } catch (error) {
       if (error instanceof StopRequestedError) {
@@ -1381,7 +1404,7 @@
     }
   }
 
-  function confirmBatch(mode, count) {
+  function requestBatchPhrase(mode, count) {
     const phrase = modeName(mode);
     const largeBatchNotice = count > CONFIG.largeBatchWarningThreshold
       ? `本批超過 ${CONFIG.largeBatchWarningThreshold} 筆，較容易觸發 Threads 限制。\n`
@@ -1393,12 +1416,20 @@
       `若確定要繼續，請輸入：${phrase}`
     );
 
-    if (normalizeText(answer) !== normalizeText(phrase)) {
-      return false;
-    }
+    return normalizeText(answer) === normalizeText(phrase);
+  }
 
+  function confirmBatch(mode, count, review = null) {
+    let details = '';
+    if (review) {
+      const names = review.queue.slice(0, 3).map(handle => `@${handle}`).join('、');
+      const accounts = count > 3 ? `前 3 筆為 ${names}` : names;
+      const wait = batchWaitText(count, review.delaySeconds);
+      details = `${accounts}\n每筆間隔 ${review.delaySeconds} 秒，預計共等待 ${wait}。\n\n`;
+    }
     return window.confirm(
-      `最後確認：現在開始 ${phrase} ${count} 筆。\n\n` +
+      `最後確認：現在開始 ${modeName(mode)} ${count} 筆。\n\n` +
+      details +
       '腳本遇到驗證、限制或不明介面時會暫停。是否開始？'
     );
   }
@@ -1451,10 +1482,35 @@
     window.location.assign(buildProfileUrl(target));
   }
 
-  function validatePreviewContext() {
-    if (runtime.ui.mode.value !== runtime.previewMode) {
+  function previewRowsMatch({ list, handles, checkboxes }) {
+    if (!list.isConnected || list.parentElement !== runtime.ui.preview || list.children.length !== handles.length) {
+      return false;
+    }
+    return checkboxes.every((box, index) => {
+      const label = list.children[index];
+      return box.type === 'checkbox' && label.childElementCount === 1 &&
+        label.firstElementChild === box && label.textContent === `@${handles[index]}`;
+    });
+  }
+
+  function validatePreviewContext({ form, queue, delaySeconds }) {
+    if (runtime.scanning || readState() || runtime.previewForm !== form) {
+      return false;
+    }
+    const { body, mode, limit, delay, preview, startButton } = runtime.ui;
+    if (!body.isConnected || ![mode, limit, delay, preview, startButton].every(field => body.contains(field))) {
+      invalidatePreview();
+      updateStatus('工具箱欄位已變更，請重新整理頁面後再掃描。', 'warning');
+      return false;
+    }
+    if (mode.value !== runtime.previewMode) {
       invalidatePreview();
       updateStatus('操作模式已變更，請重新掃描。', 'warning');
+      return false;
+    }
+    if (limit.value !== String(form.limit) || !previewRowsMatch(form)) {
+      invalidatePreview();
+      updateStatus('本批上限或預覽名單已變更，請關閉名單後重新掃描。', 'warning');
       return false;
     }
     if (!underlyingOwnProfileMatches(runtime.previewOwnHandle)) {
@@ -1467,29 +1523,42 @@
       updateStatus('預覽時的名單已關閉、更換或切換分頁。請關閉名單後重新掃描。', 'warning');
       return false;
     }
+    // A checkbox can change without a change event, even if the selected count stays the same.
+    const matchesQueue = handles => handles.length === queue.length &&
+      handles.every((handle, index) => handle === queue[index]);
+    if (!matchesQueue(runtime.preview) || !matchesQueue(selectedHandles(form)) ||
+        form.delaySeconds !== delaySeconds || previewDelaySeconds() !== delaySeconds) {
+      form.updateSelection();
+      updateStatus('勾選的帳號或每筆間隔已變更，請核對預覽後再按「確認並開始」。', 'warning');
+      return false;
+    }
     return true;
   }
 
   async function onStartClick() {
-    if (!runtime.preview.length || readState() || !validatePreviewContext()) {
+    const form = runtime.previewForm;
+    if (!form || !runtime.preview.length) {
       return;
     }
     const mode = runtime.previewMode;
     const queue = runtime.preview.slice(0, CONFIG.maxBatchSize);
-    const delaySeconds = clampInteger(
-      runtime.ui.delay.value,
-      CONFIG.minDelayMs / 1000,
-      CONFIG.maxDelayMs / 1000,
-      CONFIG.defaultDelayMs / 1000
-    );
+    const delaySeconds = form.delaySeconds;
+    const review = { form, queue, delaySeconds };
+    if (!validatePreviewContext(review)) {
+      return;
+    }
     runtime.ui.delay.value = String(delaySeconds);
 
-    if (!confirmBatch(mode, queue.length)) {
+    const phraseConfirmed = requestBatchPhrase(mode, queue.length);
+    if (!validatePreviewContext(review)) {
+      return;
+    }
+    if (!phraseConfirmed || !confirmBatch(mode, queue.length, review)) {
       updateStatus('已取消。沒有執行任何變更。', 'warning');
       return;
     }
 
-    if (readState() || !validatePreviewContext()) {
+    if (!validatePreviewContext(review)) {
       return;
     }
     const state = {
@@ -2247,7 +2316,7 @@
     }
 
     if (Date.now() - state.confirmedAt > CONFIG.confirmationMaxAgeMs) {
-      if (!confirmBatch(state.mode, remaining)) {
+      if (!requestBatchPhrase(state.mode, remaining) || !confirmBatch(state.mode, remaining)) {
         updateStatus('維持暫停。', 'warning');
         return;
       }
